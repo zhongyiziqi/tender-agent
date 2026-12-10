@@ -185,51 +185,58 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div>
+  <div class="knowledge-container">
     <PageHeader
       eyebrow="资料资产"
       title="知识库"
       description="人工维护院内资料：上传 DOCX、DOC、PDF、XLSX、XLS、TXT、MD、CSV 或直接录入文字，市场调研智能体会自动检索并用于补充参数、注册证、成交价等缺失信息。"
     />
 
+    <!-- 工具栏 -->
     <div class="toolbar">
-      <label class="search-box">
-        <Search :size="18" />
-        <input v-model="filters.query" placeholder="按标题、标签、厂商或型号搜索" @keyup.enter="refresh" />
-      </label>
-      <select v-model="filters.category" class="compact-select" @change="refresh">
-        <option value="">全部类型</option>
-        <option v-for="item in categories" :key="item.value" :value="item.value">{{ item.label }}</option>
-      </select>
-      <select v-model="filters.status" class="compact-select" @change="refresh">
-        <option value="active">启用中</option>
-        <option value="archived">已归档</option>
-        <option value="all">全部状态</option>
-      </select>
-      <span class="toolbar-count">共 {{ entries.length }} 条 · {{ stats.chunk_count || 0 }} 个检索片段</span>
-      <button class="button secondary small" :disabled="loading" @click="refresh"><RefreshCw :size="16" />刷新</button>
+      <div class="toolbar-left">
+        <label class="search-box">
+          <Search :size="16" />
+          <input v-model="filters.query" placeholder="按标题、标签、厂商或型号搜索" @keyup.enter="refresh" />
+        </label>
+        <select v-model="filters.category" class="filter-select" @change="refresh">
+          <option value="">全部类型</option>
+          <option v-for="item in categories" :key="item.value" :value="item.value">{{ item.label }}</option>
+        </select>
+        <select v-model="filters.status" class="filter-select" @change="refresh">
+          <option value="active">启用中</option>
+          <option value="archived">已归档</option>
+          <option value="all">全部状态</option>
+        </select>
+      </div>
+      <div class="toolbar-right">
+        <span class="toolbar-count">共 {{ entries.length }} 条 · {{ stats.chunk_count || 0 }} 个片段</span>
+        <button class="button secondary small" :disabled="loading" @click="refresh">
+          <RefreshCw :size="14" /> 刷新
+        </button>
+      </div>
     </div>
 
-    <section class="panel form-panel">
-      <div class="panel-heading">
+    <!-- 资料上传区 -->
+    <section class="panel">
+      <div class="panel-heading flex-between">
         <div>
           <h3>入库资料</h3>
           <p>支持多选批量上传；同名内容不会重复入库。旧版 DOC/XLS 需配置 LIBREOFFICE_PATH 自动转换。</p>
         </div>
         <div class="page-actions">
-          <label class="button secondary small upload-button">
-            <FileUp :size="16" />{{ busy ? '正在处理' : '上传文件' }}
+          <label class="button secondary small upload-btn">
+            <FileUp :size="14" />{{ busy ? '正在处理' : '上传文件' }}
             <input type="file" multiple accept=".docx,.doc,.pdf,.xlsx,.xls,.txt,.md,.csv" :disabled="busy" @change="upload" />
           </label>
-          <button class="button secondary small" @click="textForm.open = !textForm.open">
-            <Plus :size="16" />手工录入
+          <button class="button primary small" @click="textForm.open = !textForm.open">
+            <Plus :size="14" /> 手工录入
           </button>
         </div>
       </div>
 
-      <div class="form-grid compact">
-        <label class="field">
-          <span>资料类型（应用于本次上传）</span>
+      <div class="form-grid">
+        <label class="field"><span>资料类型（应用于本次上传）</span>
           <select v-model="uploadMeta.category">
             <option value="">自动判断</option>
             <option v-for="item in categories" :key="item.value" :value="item.value">{{ item.label }}</option>
@@ -240,15 +247,15 @@ onMounted(async () => {
         <label class="field"><span>标签（可选）</span><input v-model="uploadMeta.tags" placeholder="逗号分隔，便于检索" /></label>
       </div>
 
+      <!-- 手工录入表单 -->
       <div v-if="textForm.open" class="manual-entry">
-        <div class="panel-heading">
+        <div class="panel-heading flex-between">
           <div><h3>手工录入信息</h3><p>适合直接粘贴注册证号、成交单价、质保承诺等短文本，无需准备文件。</p></div>
           <button class="icon-button" @click="textForm.open = false"><X :size="16" /></button>
         </div>
-        <div class="form-grid compact">
+        <div class="form-grid mb-16">
           <label class="field"><span>标题</span><input v-model="textForm.title" placeholder="如：迈瑞 TE9 注册证信息" /></label>
-          <label class="field">
-            <span>资料类型</span>
+          <label class="field"><span>资料类型</span>
             <select v-model="textForm.category">
               <option value="">自动判断</option>
               <option v-for="item in categories" :key="item.value" :value="item.value">{{ item.label }}</option>
@@ -257,11 +264,8 @@ onMounted(async () => {
           <label class="field"><span>厂商</span><input v-model="textForm.vendor" placeholder="如：迈瑞" /></label>
           <label class="field"><span>型号</span><input v-model="textForm.product_model" placeholder="如：TE9" /></label>
         </div>
-        <label class="field">
-          <span>正文（将作为可引用证据原文）</span>
-          <textarea v-model="textForm.content" rows="6" placeholder="例如：注册人名称：深圳迈瑞生物医疗电子股份有限公司；注册证编号：粤械注准2023206xxxx；产品名称：便携式彩色多普勒超声诊断系统；规格型号：TE9；设计使用年限：10 年。" />
-        </label>
-        <label class="field"><span>备注（内部说明，不作为证据）</span><input v-model="textForm.note" placeholder="如：来自 2026 年厂家彩页" /></label>
+        <label class="field mb-16"><span>正文（将作为可引用证据原文）</span><textarea v-model="textForm.content" rows="4" placeholder="例如：注册人名称：深圳迈瑞生物医疗电子股份有限公司；注册证编号：粤械注准2023206xxxx；..."></textarea></label>
+        <label class="field mb-16"><span>备注（内部说明，不作为证据）</span><input v-model="textForm.note" placeholder="如：来自 2026 年厂家彩页" /></label>
         <div class="form-actions">
           <button class="button primary small" :disabled="busy" @click="submitText">保存条目</button>
         </div>
@@ -271,26 +275,29 @@ onMounted(async () => {
       <p v-if="notice" class="notice-bar">{{ notice }}</p>
     </section>
 
+    <!-- 数据表格与检索测试 -->
     <div class="panel table-panel">
-      <div class="panel-heading">
+      <div class="panel-heading flex-between">
         <div><h3>已入库知识</h3><p>每条资料均被切分为可定位片段，智能体引用时会标注文档与片段编号。</p></div>
         <button class="button ghost small" @click="probe.open = !probe.open">
-          <Search :size="16" />检索测试
+          <Search :size="14" /> 检索测试
         </button>
       </div>
 
+      <!-- 检索测试面板 -->
       <div v-if="probe.open" class="probe-panel">
-        <div class="form-grid compact">
+        <div class="form-grid mb-16">
           <label class="field"><span>检索关键词或需求标题</span><input v-model="probe.query" placeholder="如：便携式彩超 探头频率" /></label>
           <label class="field"><span>型号（逗号分隔，可选）</span><input v-model="probe.models" placeholder="如：迈瑞 TE9, 华声 Carnation" /></label>
         </div>
-        <div class="form-actions">
+        <div class="form-actions mb-16">
           <button class="button primary small" :disabled="probe.loading" @click="runProbe">
-            <LoaderCircle v-if="probe.loading" class="spin" :size="16" /><Search v-else :size="16" />执行检索
+            <LoaderCircle v-if="probe.loading" class="spin" :size="14" /><Search v-else :size="14" /> 执行检索
           </button>
         </div>
+
         <div v-if="probe.result" class="probe-result">
-          <div class="tag-list">
+          <div class="tag-list mb-12">
             <span v-for="(value, key) in probe.result.coverage" :key="key" :class="['coverage-chip', value.covered ? 'covered' : '']">
               {{ coverageLabels[key] || key }}{{ value.covered ? ' 可补充' : ' 缺' }}
             </span>
@@ -303,14 +310,10 @@ onMounted(async () => {
             </header>
             <p>{{ item.content.slice(0, 260) }}{{ item.content.length > 260 ? '…' : '' }}</p>
           </article>
-          <div v-if="probe.result.facts?.length" class="tag-list">
-            <span v-for="(fact, index) in probe.result.facts" :key="index" class="coverage-chip covered">
-              {{ fact.model || '通用' }} · {{ fact.name }} {{ fact.value }}
-            </span>
-          </div>
         </div>
       </div>
 
+      <!-- 表格 -->
       <table v-if="entries.length">
         <thead>
           <tr><th>标题</th><th>类型</th><th>厂商 / 型号</th><th>片段</th><th>状态</th><th>更新时间</th><th>操作</th></tr>
@@ -319,18 +322,12 @@ onMounted(async () => {
           <tr v-for="entry in entries" :key="entry.id">
             <td>
               <strong>{{ entry.title }}</strong>
-              <div class="cell-sub">
-                {{ entry.filename }} · {{ Math.ceil(entry.size_bytes / 1024) }} KB
-                <span v-if="entry.document_status === 'needs_ocr'"> · 含扫描页待 OCR</span>
-              </div>
+              <div class="cell-sub">{{ entry.filename }} · {{ Math.ceil(entry.size_bytes / 1024) }} KB <span v-if="entry.document_status === 'needs_ocr'"> · 含扫描页待 OCR</span></div>
             </td>
             <td>{{ entry.category_label }}</td>
             <td>{{ [entry.vendor, entry.product_model].filter(Boolean).join(' / ') || '—' }}</td>
             <td>{{ entry.chunk_count }}</td>
-            <td>
-              <StatusBadge :status="entry.status === 'active' ? 'completed' : 'needs_review'"
-                           :label="entry.status === 'active' ? '启用' : '已归档'" />
-            </td>
+            <td><StatusBadge :status="entry.status === 'active' ? 'completed' : 'needs_review'" :label="entry.status === 'active' ? '启用' : '已归档'" /></td>
             <td>{{ formatDate(entry.updated_at || entry.created_at) }}</td>
             <td class="row-actions">
               <button class="icon-button" title="查看片段" @click="openPreview(entry)"><BookOpen :size="16" /></button>
@@ -343,15 +340,15 @@ onMounted(async () => {
       <EmptyState v-else title="知识库暂无资料" description="上传产品彩页、注册证、历史成交公告或直接录入文字，市场调研时会自动检索补充。" />
     </div>
 
-    <section v-if="editing.id" class="panel form-panel">
-      <div class="panel-heading">
+    <!-- 编辑面板 -->
+    <section v-if="editing.id" class="panel mt-24">
+      <div class="panel-heading flex-between">
         <div><h3>编辑条目信息</h3><p>仅修改元数据，不改变已解析的原文片段。</p></div>
         <button class="icon-button" @click="editing.id = ''"><X :size="16" /></button>
       </div>
-      <div class="form-grid compact">
+      <div class="form-grid mb-16">
         <label class="field"><span>标题</span><input v-model="editing.title" /></label>
-        <label class="field">
-          <span>资料类型</span>
+        <label class="field"><span>资料类型</span>
           <select v-model="editing.category">
             <option v-for="item in categories" :key="item.value" :value="item.value">{{ item.label }}</option>
           </select>
@@ -359,16 +356,17 @@ onMounted(async () => {
         <label class="field"><span>厂商</span><input v-model="editing.vendor" /></label>
         <label class="field"><span>型号</span><input v-model="editing.product_model" /></label>
         <label class="field"><span>标签</span><input v-model="editing.tags" /></label>
-        <label class="field"><span>优先级（0-9，越高越优先）</span><input v-model.number="editing.priority" type="number" min="0" max="9" /></label>
+        <label class="field"><span>优先级（0-9）</span><input v-model.number="editing.priority" type="number" min="0" max="9" /></label>
       </div>
-      <label class="field"><span>备注</span><input v-model="editing.note" /></label>
+      <label class="field mb-16"><span>备注</span><input v-model="editing.note" /></label>
       <div class="form-actions">
-        <button class="button primary small" :disabled="busy" @click="saveEdit">保存</button>
+        <button class="button primary small" :disabled="busy" @click="saveEdit">保存更改</button>
       </div>
     </section>
 
-    <section v-if="preview.open" class="panel table-panel">
-      <div class="panel-heading">
+    <!-- 预览片段面板 -->
+    <section v-if="preview.open" class="panel mt-24">
+      <div class="panel-heading flex-between">
         <div><h3>{{ preview.entry?.title }} · 解析片段</h3><p>共 {{ preview.chunks.length }} 个片段，智能体按相关度选取。</p></div>
         <button class="icon-button" @click="preview.open = false"><X :size="16" /></button>
       </div>
@@ -381,14 +379,42 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.compact-select { padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line); background: #fff; font-size: 13px; }
-.manual-entry, .probe-panel { margin: 12px 0; padding: 14px; border-radius: 16px; background: var(--soft); }
-.probe-result { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
-.probe-hit { padding: 10px 12px; border-radius: 12px; background: #fff; border: 1px solid var(--line); }
-.probe-hit header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.probe-hit p { margin: 6px 0 0; color: #3a3a3c; font-size: 13px; line-height: 1.6; }
-.probe-hit small { color: var(--muted); font-size: 12px; }
-.coverage-chip { padding: 4px 10px; border-radius: 999px; background: rgba(0,0,0,0.05); color: var(--muted); font-size: 12px; }
-.coverage-chip.covered { background: rgba(0,113,227,0.12); color: var(--apple-blue); }
+/* ==============================================
+   精简的布局辅助类 (颜色/边框由全局定义)
+   ============================================== */
+.knowledge-container { display: flex; flex-direction: column; gap: 24px; }
+
+/* 工具栏 */
+.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+.toolbar-left { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.toolbar-right { display: flex; align-items: center; gap: 16px; }
+.toolbar-count { font-size: 14px; color: var(--color-slate, #64748b); }
+.filter-select { height: 38px; padding: 0 12px; border-radius: var(--radius-inputs, 8px); border: 1px solid #d1d5db; background: #fff; font-size: 14px; outline: none; }
+.filter-select:focus { border-color: var(--color-corporate-blue, #1e40af); box-shadow: var(--focus-ring); }
+
+/* 按钮隐藏原生 input */
+.upload-btn input[type="file"] { display: none; }
+
+/* 录入与检索面板 */
+.manual-entry, .probe-panel { padding: 24px; border-radius: var(--radius-cards, 12px); background: var(--color-slate-mist, #f8fafc); border: 1px solid var(--border-light, #e5e7eb); margin-bottom: 24px; }
+.probe-result { display: flex; flex-direction: column; gap: 12px; }
+
+/* 片段高亮卡片 */
+.probe-hit { padding: 16px; border-radius: var(--radius-buttons, 8px); background: #fff; border: 1px solid var(--border-light, #e5e7eb); }
+.probe-hit header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+.probe-hit header strong { font-size: 14px; color: var(--text-main, #0f172a); }
+.probe-hit p { margin: 0; color: var(--color-slate, #64748b); font-size: 13px; line-height: 1.65; }
+.probe-hit small { color: #94a3b8; font-size: 12px; }
+
+/* 覆盖度标签 */
+.coverage-chip { padding: 4px 10px; border-radius: 6px; background: #f1f5f9; color: var(--color-slate, #64748b); font-size: 12px; font-weight: 500; border: 1px solid transparent; }
+.coverage-chip.covered { background: #eff6ff; color: var(--color-corporate-blue, #1e40af); border-color: #bfdbfe; }
+
+/* 表格操作区 */
 .row-actions { display: flex; gap: 4px; }
+.cell-sub { display: block; font-size: 12px; color: var(--color-slate, #64748b); margin-top: 4px; }
+
+/* 工具类 */
+.flex-between { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.mb-12 { margin-bottom: 12px; } .mb-16 { margin-bottom: 16px; } .mt-24 { margin-top: 24px; }
 </style>

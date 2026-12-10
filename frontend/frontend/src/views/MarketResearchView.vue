@@ -7,6 +7,7 @@ import {
 import PageHeader from '../components/PageHeader.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import ArtifactDownloads from '../components/ArtifactDownloads.vue'
+import EmptyState from '../components/EmptyState.vue' // 补充了空状态组件防白屏
 import { api, waitForTask } from '../services/api'
 import {
   attachProjectTask, getProject, recordDocument, recordTask, workspace,
@@ -32,7 +33,6 @@ const functionsText = ref((project.value?.functions || []).join('\n'))
 const serviceText = ref((project.value?.serviceRequirements || []).join('\n'))
 const indicators = reactive((project.value?.indicators || []).map((item) => ({ ...item })))
 
-// A run can be reopened by task id even when this browser no longer holds the result.
 const activeTaskId = ref(route.query.task ? String(route.query.task) : '')
 const serverTasks = ref([])
 const serverTaskBusy = ref(false)
@@ -95,12 +95,10 @@ const gapCategory = (entry) => {
   if (entry.category && entry.category !== 'technical') return entry.category
   const fact = (entry.product.facts || []).find((item) => item.name === entry.name)
   if (fact?.category) return fact.category
-  if (entry.name.includes('价格') || entry.name.includes('报价')) return 'price'
-  if (['质保', '保修', '服务', '售后'].some((word) => entry.name.includes(word))) return 'service'
+  if (entry.name?.includes('价格') || entry.name?.includes('报价')) return 'price'
+  if (['质保', '保修', '服务', '售后'].some((word) => entry.name?.includes(word))) return 'service'
   return 'technical'
 }
-// 需求里的功能/服务条目在判定时都是"是否满足"，旧任务结果没带 target，
-// 这里按需求原文兜底，避免把"平板式屏幕"渲染成自由文本框、被误当成质保年限。
 const booleanRequirements = computed(() => {
   const requirement = resultBundle.value?.result?.requirement || {}
   return new Set([...(requirement.functions || []), ...(requirement.service_requirements || [])])
@@ -114,7 +112,7 @@ const manualGaps = computed(() => candidateProducts.value.flatMap((product) =>
       name: item.name,
       category: gapCategory({ product, name: item.name, category: item.category }),
       boolean: item.kind === 'boolean' || item.target === true || booleanRequirements.value.has(item.name),
-      origin: item.name.includes('产地'),
+      origin: item.name?.includes('产地'),
       reason: item.reason,
     }))))
 const manualValue = (entry) => {
@@ -351,7 +349,6 @@ async function loadServerTasks() {
   restoreError.value = ''
   try {
     serverTasks.value = await api.listTasks({ task_type: 'market_research', limit: 20 })
-    // Tasks whose requirement title matches this project are listed first.
     const projectTitle = (project.value?.title || '').trim()
     if (projectTitle) {
       serverTasks.value = [...serverTasks.value].sort((left, right) => {
@@ -477,59 +474,87 @@ async function submitReview() {
       title="自动市场调研与产品对比"
       :description="`${project.title} · 自动搜索产品、厂商与历史成交，并结合院内资料形成可追溯对比。`"
     >
-      <button class="button ghost" @click="router.push(`/projects/${project.id}`)">
-        <ArrowLeft :size="17" /> 项目详情
+      <button class="button secondary" @click="router.push(`/projects/${project.id}`)">
+        <ArrowLeft :size="16" /> 项目详情
       </button>
     </PageHeader>
 
-    <div class="notice-bar research-notice">
+    <div class="notice-bar">
       <strong>自动网络调研</strong>
       <span>指定型号时逐个检索产品和成交公告；网页正文中的价格、参数和服务须有可定位的原文，才能进入正式排名。</span>
     </div>
 
     <div class="workspace-layout">
       <div class="workspace-primary">
-        <section class="panel research-plan">
+        <!-- 1. 自动调研范围 -->
+        <section class="panel">
           <div class="panel-heading">
-            <div><span class="section-number">1</span><h3>自动调研范围</h3><p>可指定型号逐个检索；留空时进行开放式市场搜索。</p></div>
+            <div><h3>自动调研范围</h3><p>可指定型号逐个检索；留空时进行开放式市场搜索。</p></div>
           </div>
-          <div class="form-grid compact">
-            <label class="field span-2"><span>指定对比型号</span><textarea v-model="namedModels" rows="2" placeholder="每行一个，例如：迈瑞 TE9&#10;华声 Carnation&#10;西门子 ACUSON Maple S"></textarea></label>
+          <div class="form-grid">
+            <label class="field span-2">
+              <span>指定对比型号</span>
+              <textarea v-model="namedModels" rows="2" placeholder="每行一个，例如：迈瑞 TE9&#10;华声 Carnation&#10;西门子 ACUSON Maple S"></textarea>
+            </label>
             <label class="field"><span>优先地区</span><input v-model="searchRegions" placeholder="江苏、浙江、上海" /></label>
             <label class="field"><span>医院等级</span><input v-model="hospitalLevel" placeholder="例如：三级医院" /></label>
-            <label class="field"><span>产地范围</span><select v-model="origin"><option value="any">不限</option><option value="domestic">国产</option><option value="imported">进口</option></select></label>
+            <label class="field">
+              <span>产地范围</span>
+              <select v-model="origin">
+                <option value="any">不限</option><option value="domestic">国产</option><option value="imported">进口</option>
+              </select>
+            </label>
           </div>
-          <div class="panel-heading"><div><h3>本次调研指标</h3><p>从项目需求带入，可在发起 Agent1 前补充；未提供的阈值不会自动编造。</p></div><button class="button secondary small" @click="indicators.push({ name: '', operator: '=', target: '', unit: '', required: true })"><Plus :size="16" /> 添加指标</button></div>
-          <div class="form-grid compact">
-            <label class="field span-2"><span>功能诉求（每行一项）</span><textarea v-model="functionsText" rows="3" placeholder="例如：平板式屏幕"></textarea></label>
+
+          <div class="section-divider"></div>
+
+          <div class="panel-heading flex-between">
+            <div><h3>本次调研指标</h3><p>从项目需求带入，可在发起 Agent1 前补充；未提供的阈值不会自动编造。</p></div>
+            <button class="button secondary small" @click="indicators.push({ name: '', operator: '=', target: '', unit: '', required: true })">
+              <Plus :size="14" /> 添加指标
+            </button>
+          </div>
+
+          <div class="form-grid mb-16">
+            <label class="field span-2"><span>功能诉求（每行一项）</span><textarea v-model="functionsText" rows="2" placeholder="例如：平板式屏幕"></textarea></label>
             <label class="field span-2"><span>服务与维保要求（每行一项）</span><textarea v-model="serviceText" rows="2" placeholder="例如：至少一年整机质保"></textarea></label>
           </div>
-          <div v-for="(item, index) in indicators" :key="index" class="form-grid compact">
+
+          <div v-for="(item, index) in indicators" :key="index" class="indicator-row">
             <label class="field"><span>指标名称</span><input v-model="item.name" placeholder="例如：屏幕尺寸" /></label>
-            <label class="field"><span>比较方式</span><select v-model="item.operator"><option value=">=">≥</option><option value="<=">≤</option><option value="=">等于</option><option value="contains">包含</option></select></label>
-            <label class="field"><span>目标值</span><input v-model="item.target" placeholder="数值、平板式或“是”" /></label>
+            <label class="field"><span>比较方式</span>
+              <select v-model="item.operator">
+                <option value=">=">≥</option><option value="<=">≤</option><option value="=">等于</option><option value="contains">包含</option>
+              </select>
+            </label>
+            <label class="field"><span>目标值</span><input v-model="item.target" placeholder="数值或“是”" /></label>
             <label class="field"><span>单位</span><input v-model="item.unit" placeholder="例如：英寸" /></label>
-            <label class="field"><span>必达</span><input v-model="item.required" type="checkbox" /></label>
-            <button class="button ghost small" @click="indicators.splice(index, 1)">删除</button>
+            <label class="field checkbox-field"><input v-model="item.required" type="checkbox" /><span>必达</span></label>
+            <button class="icon-button danger-icon" @click="indicators.splice(index, 1)"><Trash2 :size="16" /></button>
           </div>
+
           <div class="research-plan-grid">
             <article>
-              <div><strong>产品型号检索</strong><small>查找产品、型号、技术参数与生产厂商</small></div>
+              <strong>产品型号检索</strong>
+              <small>查找产品、型号、技术参数与生产厂商</small>
             </article>
             <article>
-              <div><strong>按型号读取来源</strong><small>优先保留每个指定型号的产品来源</small></div>
+              <strong>按型号读取来源</strong>
+              <small>优先保留每个指定型号的产品来源</small>
             </article>
             <article>
-              <div><strong>价格与历史成交检索</strong><small>查找电商或供应商公开标价，以及可核验的成交单价；两类价格分开显示</small></div>
+              <strong>价格与历史成交检索</strong>
+              <small>查找电商或供应商公开标价，以及可核验的成交单价；两类价格分开显示</small>
             </article>
           </div>
         </section>
 
-        <section class="panel form-panel">
-          <div class="panel-heading">
-            <div><span class="section-number">2</span><h3>院内与厂商资料</h3><p>上传的 DOCX、PDF、XLSX 会与网络来源一起参与检索和佐证。</p></div>
+        <!-- 2. 院内与厂商资料 -->
+        <section class="panel">
+          <div class="panel-heading flex-between">
+            <div><h3>院内与厂商资料</h3><p>上传的 DOCX、PDF、XLSX 会与网络来源一起参与检索和佐证。</p></div>
             <label class="button secondary small upload-button">
-              {{ uploadBusy ? '正在解析' : '上传资料' }}
+              {{ uploadBusy ? '正在解析' : '选择文件上传' }}
               <input type="file" multiple accept=".docx,.pdf,.xlsx" :disabled="uploadBusy" @change="upload" />
             </label>
           </div>
@@ -540,20 +565,22 @@ async function submitReview() {
             </div>
           </div>
           <p v-else class="inline-empty">未上传本地资料。系统仍会执行网络调研，但建议补充产品彩页、历史采购资料或科室论证材料。</p>
+
           <div class="knowledge-strip">
-            <div>
+            <div class="knowledge-text">
               <strong>知识库自动补充</strong>
               <small>{{ useKnowledge ? '按型号与指标自动检索院内知识库，用于补齐参数、注册证、成交价等字段' : '本次已关闭：仅使用上传资料与网络检索' }}</small>
             </div>
-            <label class="field inline-check"><input v-model="useKnowledge" type="checkbox" /><span>启用知识库</span></label>
+            <label class="checkbox-field"><input v-model="useKnowledge" type="checkbox" /><span>启用知识库</span></label>
             <router-link class="text-button" to="/knowledge">管理知识库</router-link>
           </div>
         </section>
 
-        <section class="panel form-panel optional-section">
-          <div class="panel-heading">
-            <div><span class="section-number">3</span><h3>人工补充候选产品</h3><p>仅补充厂商和型号；进入排名仍须上传可定位的报价、参数和服务证据。</p></div>
-            <button class="button secondary small" @click="candidates.push(blankCandidate())"><Plus :size="16" /> 添加产品</button>
+        <!-- 3. 人工补充候选产品 -->
+        <section class="panel">
+          <div class="panel-heading flex-between">
+            <div><h3>人工补充候选产品</h3><p>仅补充厂商和型号；进入排名仍须上传可定位的报价、参数和服务证据。</p></div>
+            <button class="button secondary small" @click="candidates.push(blankCandidate())"><Plus :size="14" /> 添加产品</button>
           </div>
           <p v-if="!candidates.length" class="inline-empty">无需预先录入候选产品。若自动检索未形成合格产品，可在此补充已核验的型号与参数。</p>
           <div v-else class="candidate-list">
@@ -562,7 +589,7 @@ async function submitReview() {
                 <span>人工候选产品 {{ index + 1 }}</span>
                 <button class="icon-button danger-icon" @click="candidates.splice(index, 1)"><Trash2 :size="16" /></button>
               </header>
-              <div class="form-grid compact">
+              <div class="form-grid">
                 <label class="field"><span>产品名称</span><input v-model="item.product_name" placeholder="品牌与型号" /></label>
                 <label class="field"><span>厂商名称</span><input v-model="item.vendor_name" placeholder="生产或供应厂商" /></label>
               </div>
@@ -571,28 +598,31 @@ async function submitReview() {
         </section>
       </div>
 
+      <!-- 侧边栏：评分权重 -->
       <aside class="workspace-aside">
         <section class="panel sticky-panel">
-          <div class="panel-heading">
+          <div class="panel-heading flex-between">
             <div><h3>评分权重</h3><p>应用于自动抽取与人工补充的合格产品</p></div>
             <strong :class="['weight-total', { invalid: weightTotal !== 100 }]">{{ weightTotal }}%</strong>
           </div>
           <label class="range-field"><span>价格 <b>{{ weights.price }}%</b></span><input v-model.number="weights.price" type="range" min="0" max="100" /></label>
           <label class="range-field"><span>性能 <b>{{ weights.performance }}%</b></span><input v-model.number="weights.performance" type="range" min="0" max="100" /></label>
           <label class="range-field"><span>服务 <b>{{ weights.service }}%</b></span><input v-model.number="weights.service" type="range" min="0" max="100" /></label>
-          <label class="field"><span>调权说明</span><textarea v-model="weights.adjustment_reason" rows="3" placeholder="如偏离 40/40/20 基础权重，请说明原因"></textarea></label>
+          <label class="field mb-16"><span>调权说明</span><textarea v-model="weights.adjustment_reason" rows="3" placeholder="如偏离 40/40/20 基础权重，请说明原因"></textarea></label>
+
           <p v-if="error" class="form-error">{{ error }}</p>
           <button class="button primary full" :disabled="busy" @click="runResearch">
-            <LoaderCircle v-if="busy" class="spin" :size="18" /><RotateCcw v-else :size="18" />{{ busy ? '正在搜索与分析' : '启动自动市场调研' }}
+            <LoaderCircle v-if="busy" class="spin" :size="16" /><RotateCcw v-else :size="16" />{{ busy ? '正在搜索与分析' : '启动自动市场调研' }}
           </button>
           <div v-if="taskStatus" class="run-status"><StatusBadge :status="taskStatus" /><small>{{ busy ? '正在调用调研工具并汇总来源' : '任务已更新' }}</small></div>
         </section>
       </aside>
     </div>
 
+    <!-- 结果区域 -->
     <section v-if="resultBundle" class="result-section">
       <div class="result-heading">
-        <div><span class="eyebrow">智能体输出</span><h3>市场调研结果</h3><p>{{ resultBundle.result.summary }}</p></div>
+        <div><span class="eyebrow">智能体输出</span><h2>市场调研结果</h2><p>{{ resultBundle.result.summary }}</p></div>
         <StatusBadge :status="resultBundle.result.status" />
       </div>
 
@@ -607,8 +637,8 @@ async function submitReview() {
         <article><small>历史成交</small><strong>{{ historicalTransactions.length }}</strong><span>条</span></article>
       </div>
 
-      <div class="panel research-conclusion">
-        <div>
+      <div class="panel">
+        <div class="conclusion-box">
           <strong>自动调研结论</strong>
           <p>{{ research.conclusion || '未返回自动调研说明。' }}</p>
           <small v-if="research.page_fetch?.attempted">网页正文已读取 {{ research.page_fetch.readable }} / {{ research.page_fetch.attempted }} 个；其余搜索链接仍需人工核验。</small>
@@ -616,25 +646,20 @@ async function submitReview() {
         <div v-if="researchWarnings.length" class="research-errors"><span>{{ researchWarnings.join('；') }}</span></div>
       </div>
 
-      <div v-if="knowledge.enabled" class="panel research-conclusion">
-        <div>
+      <div v-if="knowledge.enabled" class="panel">
+        <div class="conclusion-box">
           <strong>知识库补充情况</strong>
-          <p v-if="knowledge.chunks">
-            本次引用 {{ knowledge.documents }} 份院内资料、{{ knowledge.chunks }} 个片段：
-            {{ (knowledge.titles || []).join('、') }}
-          </p>
+          <p v-if="knowledge.chunks">本次引用 {{ knowledge.documents }} 份院内资料、{{ knowledge.chunks }} 个片段：{{ (knowledge.titles || []).join('、') }}</p>
           <p v-else>知识库未命中与本次需求相关的片段。可前往知识库补充产品彩页、注册证或成交公告，再次发起调研。</p>
-          <small v-if="knowledgeCoverage.length">
-            已补齐字段：{{ knowledgeCoverage.map((item) => item.label).join('、') }}
-          </small>
+          <small v-if="knowledgeCoverage.length">已补齐字段：{{ knowledgeCoverage.map((item) => item.label).join('、') }}</small>
           <small v-else-if="knowledge.chunks">命中片段未覆盖注册证、成交价等结构化字段，请补充更具体的资料。</small>
         </div>
-        <div v-if="knowledgeCoverage.length" class="tag-list">
+        <div v-if="knowledgeCoverage.length" class="tag-list mt-12">
           <span v-for="item in knowledgeCoverage" :key="item.key" class="coverage-chip">{{ item.label }}</span>
         </div>
       </div>
 
-      <div class="panel table-panel result-table">
+      <div class="panel table-panel">
         <div class="panel-heading"><div><h3>产品调研对比</h3><p>每个候选型号一行；历史成交单价与当前报价分开显示</p></div></div>
         <table>
           <thead>
@@ -656,13 +681,11 @@ async function submitReview() {
             </tr>
           </tbody>
         </table>
-        <p v-if="!comparisonRows.length" class="inline-empty result-empty">尚未识别候选型号，请查看检索来源并补充产品资料。</p>
+        <p v-if="!comparisonRows.length" class="inline-empty">尚未识别候选型号，请查看检索来源并补充产品资料。</p>
       </div>
 
-      <div v-if="parameterRows.length" class="panel table-panel result-table parameter-matrix">
-        <div class="panel-heading">
-          <div><h3>参数逐项对比</h3><p>每个单元格都要求原文可定位；标记为“—”的参数尚无可核验证据，不能进入排名评分</p></div>
-        </div>
+      <div v-if="parameterRows.length" class="panel table-panel parameter-matrix">
+        <div class="panel-heading"><div><h3>参数逐项对比</h3><p>每个单元格都要求原文可定位；标记为“—”的参数尚无可核验证据，不能进入排名评分</p></div></div>
         <table>
           <thead>
             <tr>
@@ -676,12 +699,8 @@ async function submitReview() {
             <tr v-for="row in parameterRows" :key="row.name">
               <td><strong>{{ row.name }}</strong></td>
               <td v-for="(cell, index) in row.cells" :key="index" :title="cell.quote ? `${cell.source}：${cell.quote}` : '未找到可定位原文'">
-                <template v-if="cell.status === 'supported'">
-                  {{ cell.value }}<small class="fact-source">{{ cell.source }}</small>
-                </template>
-                <template v-else-if="cell.status === 'uncited'">
-                  {{ cell.value }}<small class="fact-source">无可定位原文</small>
-                </template>
+                <template v-if="cell.status === 'supported'">{{ cell.value }}<small class="fact-source">{{ cell.source }}</small></template>
+                <template v-else-if="cell.status === 'uncited'">{{ cell.value }}<small class="fact-source">无可定位原文</small></template>
                 <span v-else class="fact-missing">—</span>
               </td>
             </tr>
@@ -689,7 +708,7 @@ async function submitReview() {
         </table>
       </div>
 
-      <section v-if="resultBundle.result.products.length" class="panel table-panel result-table">
+      <section v-if="resultBundle.result.products.length" class="panel table-panel">
         <div class="panel-heading"><div><h3>综合评分</h3><p>仅展示已有完整评分依据的产品</p></div></div>
         <table>
           <thead><tr><th>排名</th><th>品牌</th><th>型号</th><th>价格分</th><th>性能分</th><th>服务分</th><th>综合分</th></tr></thead>
@@ -697,7 +716,7 @@ async function submitReview() {
             <tr v-for="item in resultBundle.result.products" :key="`${item.vendor_name}-${item.product_name}`">
               <td>{{ item.rank }}</td><td>{{ item.vendor_name }}</td><td>{{ item.product_name }}</td>
               <td>{{ item.score_breakdown.price }}</td><td>{{ item.performance_score }}</td>
-              <td>{{ item.service_score }}</td><td>{{ item.total_score }}</td>
+              <td>{{ item.service_score }}</td><td><strong class="score-value">{{ item.total_score }}</strong></td>
             </tr>
           </tbody>
         </table>
@@ -706,28 +725,28 @@ async function submitReview() {
 
       <div class="result-detail-grid">
         <section class="panel query-panel">
-          <div class="panel-heading"><div><h3>搜索执行记录</h3><p>Agent 实际调用的搜索工具与返回数量</p></div><span class="panel-count">{{ research.search_queries?.length || 0 }}</span></div>
+          <div class="panel-heading flex-between"><div><h3>搜索执行记录</h3><p>Agent 实际调用的搜索工具与返回数量</p></div><span class="panel-count">{{ research.search_queries?.length || 0 }}</span></div>
           <div v-if="research.search_queries?.length" class="query-list scroll-area">
             <div v-for="(query, index) in research.search_queries" :key="`${query.tool}-${index}`">
-              <span>{{ index + 1 }}</span>
-              <div><strong>{{ sourceTypeLabel[query.tool?.replace('search_', '')] || query.tool }}</strong><p>{{ query.query }}</p></div>
-              <b>{{ query.result_count }} 条</b>
+              <span class="query-index">{{ index + 1 }}</span>
+              <div class="query-content"><strong>{{ sourceTypeLabel[query.tool?.replace('search_', '')] || query.tool }}</strong><p>{{ query.query }}</p></div>
+              <b class="query-count">{{ query.result_count }} 条</b>
             </div>
           </div>
           <p v-else class="inline-empty">未记录搜索调用，可能是自动网络检索已关闭。</p>
         </section>
 
         <section class="panel source-panel">
-          <div class="panel-heading"><div><h3>网络检索来源</h3><p>搜索链接不等于已核验参数；点击可查看原文</p></div><span class="panel-count">{{ webSources.length }}</span></div>
+          <div class="panel-heading flex-between"><div><h3>网络检索来源</h3><p>搜索链接不等于已核验参数；点击可查看原文</p></div><span class="panel-count">{{ webSources.length }}</span></div>
           <div v-if="webSources.length" class="source-list scroll-area">
             <a v-for="(source, index) in webSources" :key="`${source.url}-${index}`" :href="source.url" target="_blank" rel="noopener noreferrer">
-              <span>{{ sourceTypeLabel[source.source_type] || '公开资料' }}</span>
-              <div>
+              <span class="source-tag">{{ sourceTypeLabel[source.source_type] || '公开资料' }}</span>
+              <div class="source-content">
                 <strong>{{ source.title || source.url }}</strong>
                 <p>{{ source.snippet || '暂无摘要' }}</p>
                 <small v-if="source.page_status === 'readable'">正文已读取</small>
                 <small v-else-if="source.page_status === 'unreadable'">网页正文未能读取</small>
-                <small>{{ source.url }}</small>
+                <small class="source-url">{{ source.url }}</small>
               </div>
             </a>
           </div>
@@ -735,19 +754,17 @@ async function submitReview() {
         </section>
       </div>
 
-      <section v-if="historicalTransactions.length" class="panel table-panel transaction-panel">
-        <div class="panel-heading table-heading"><div><h3>历史成交记录</h3><p>成交价格和采购单位来自公开公告，使用前请核验原文。</p></div></div>
+      <section v-if="historicalTransactions.length" class="panel table-panel">
+        <div class="panel-heading"><div><h3>历史成交记录</h3><p>成交价格和采购单位来自公开公告，使用前请核验原文。</p></div></div>
         <table>
-          <thead>
-            <tr><th>产品</th><th>采购单位</th><th>成交价格</th><th>公告日期</th><th>来源</th></tr>
-          </thead>
+          <thead><tr><th>产品</th><th>采购单位</th><th>成交价格</th><th>公告日期</th><th>来源</th></tr></thead>
           <tbody>
             <tr v-for="(item, index) in historicalTransactions" :key="`${item.source_url}-${index}`">
               <td>{{ item.product_name || '未标明' }}</td>
               <td>{{ item.purchaser || '未标明' }}</td>
               <td>{{ item.transaction_price ? `¥${Number(item.transaction_price).toLocaleString()}` : '未披露' }}</td>
               <td>{{ item.announcement_date || '—' }}</td>
-              <td><a class="source-link" :href="item.source_url" target="_blank" rel="noopener noreferrer">查看公告</a></td>
+              <td><a class="text-button" :href="item.source_url" target="_blank" rel="noopener noreferrer">查看公告</a></td>
             </tr>
           </tbody>
         </table>
@@ -755,32 +772,20 @@ async function submitReview() {
 
       <div v-if="documentSources.length" class="document-evidence-note">另有 {{ documentSources.length }} 条来源来自已上传文件或院内资料检索。</div>
 
-      <div class="result-bottom">
-        <div class="panel">
-          <div class="panel-heading"><div><h3>报告下载</h3><p>下载结果后仍需履行院内审核程序</p></div></div>
-          <ArtifactDownloads :artifacts="resultBundle.artifacts" />
-        </div>
+      <div class="panel mt-24">
+        <div class="panel-heading"><div><h3>报告下载</h3><p>下载结果后仍需履行院内审核程序</p></div></div>
+        <ArtifactDownloads :artifacts="resultBundle.artifacts" />
       </div>
     </section>
 
-    <section v-else class="panel restore-panel">
-      <div class="panel-heading">
-        <div>
-          <h3>打开已有调研结果</h3>
-          <p>当前浏览器没有这条项目的调研记录，可直接从服务器加载；加载后即可发起人工复核</p>
-        </div>
-        <button class="button secondary small" :disabled="serverTaskBusy" @click="loadServerTasks">
-          <LoaderCircle v-if="serverTaskBusy" :size="14" class="spin" />刷新
-        </button>
+    <!-- 恢复调研结果 -->
+    <section v-else class="panel mt-24">
+      <div class="panel-heading flex-between">
+        <div><h3>打开已有调研结果</h3><p>当前浏览器没有这条项目的调研记录，可直接从服务器加载；加载后即可发起人工复核</p></div>
+        <button class="button secondary small" :disabled="serverTaskBusy" @click="loadServerTasks"><LoaderCircle v-if="serverTaskBusy" :size="14" class="spin" />刷新</button>
       </div>
       <div v-if="serverTasks.length" class="restore-list">
-        <button
-          v-for="task in serverTasks"
-          :key="task.id"
-          class="restore-row"
-          :disabled="restoreBusy"
-          @click="loadTask(task.id)"
-        >
+        <button v-for="task in serverTasks" :key="task.id" class="restore-row" :disabled="restoreBusy" @click="loadTask(task.id)">
           <span class="restore-title">{{ task.title || '未命名需求' }}</span>
           <StatusBadge :status="task.status" />
           <small>{{ new Date(task.created_at).toLocaleString('zh-CN') }}</small>
@@ -792,19 +797,15 @@ async function submitReview() {
       <p v-if="restoreError" class="form-error">{{ restoreError }}</p>
       <div class="restore-manual">
         <input v-model.trim="manualTaskId" placeholder="或粘贴任务 ID（任务与审计页可复制）" />
-        <button class="button secondary small" :disabled="restoreBusy || !manualTaskId" @click="loadTask(manualTaskId)">
-          <LoaderCircle v-if="restoreBusy" :size="14" class="spin" />打开
-        </button>
+        <button class="button secondary small" :disabled="restoreBusy || !manualTaskId" @click="loadTask(manualTaskId)"><LoaderCircle v-if="restoreBusy" :size="14" class="spin" />打开</button>
       </div>
-      <p class="inline-empty">任务列表来自后端服务；若上面提示 404，请重启后端（新版本才有 <code>/api/v1/tasks</code> 列表接口）。</p>
+      <p class="inline-empty mt-12">任务列表来自后端服务；若上面提示 404，请重启后端（新版本才有 <code>/api/v1/tasks</code> 列表接口）。</p>
     </section>
 
-    <section v-if="reviewTaskId" class="panel review-entry">
-      <div class="panel-heading">
-        <div>
-          <h3>待人工复核</h3>
-          <p>以下事项不会被系统自动判定为最终结论，复核记录会写入审计</p>
-        </div>
+    <!-- 人工复核入口 -->
+    <section v-if="reviewTaskId" class="panel review-entry mt-24">
+      <div class="panel-heading flex-between">
+        <div><h3>待人工复核</h3><p>以下事项不会被系统自动判定为最终结论，复核记录会写入审计</p></div>
         <div class="review-entry-actions">
           <span v-if="reviewItems.length" class="review-count">{{ reviewItems.length }} 项待处理</span>
           <button class="button primary small" @click="openReviewPanel">开始人工复核</button>
@@ -817,13 +818,11 @@ async function submitReview() {
         </div>
         <p v-if="reviewItems.length > 4" class="inline-empty">另有 {{ reviewItems.length - 4 }} 项，点击「开始人工复核」查看全部。</p>
         <p v-else-if="!reviewItems.length && !reviewItemsError" class="inline-empty">暂无系统生成的待复核事项，可直接补充资料后提交复核。</p>
-        <p v-if="reviewItemsError" class="form-error">
-          复核项加载失败：{{ reviewItemsError }}
-          <button class="link-button" @click="loadReviewItems">重试</button>
-        </p>
+        <p v-if="reviewItemsError" class="form-error">复核项加载失败：{{ reviewItemsError }} <button class="link-button" @click="loadReviewItems">重试</button></p>
       </div>
     </section>
 
+    <!-- 复核抽屉 -->
     <div v-if="reviewOpen" class="review-mask" @click.self="closeReviewPanel">
       <aside class="review-drawer">
         <header class="review-drawer-head">
@@ -849,15 +848,14 @@ async function submitReview() {
           <section v-if="reviewItems.length" class="review-section">
             <h4>复核结论</h4>
             <label v-for="option in conclusionOptions" :key="option.value" class="review-option">
-              <input v-model="reviewConclusion" type="radio" :value="option.value" />
-              <span>{{ option.label }}</span>
+              <input v-model="reviewConclusion" type="radio" :value="option.value" /><span>{{ option.label }}</span>
             </label>
             <p class="inline-empty">该结论将同时应用到上面 {{ reviewItems.length }} 项复核事项。</p>
           </section>
 
           <section class="review-section">
             <h4>补充资料 <small>可选，DOCX / PDF / XLSX / DOC</small></h4>
-            <label class="review-upload">
+            <label class="review-upload button secondary small">
               <input type="file" multiple accept=".docx,.doc,.pdf,.xlsx" :disabled="reviewUploadBusy" @change="uploadReviewFiles" />
               <span>{{ reviewUploadBusy ? '正在上传…' : '选择文件上传' }}</span>
             </label>
@@ -874,24 +872,12 @@ async function submitReview() {
               <label class="field">
                 <span>{{ entry.product.vendor_name }} {{ entry.product.product_name }} · {{ entry.name }}</span>
                 <select v-if="entry.boolean && entry.category !== 'service'" v-model="manualInputs[entry.key]">
-                  <option value="">未填写</option>
-                  <option value="是">是（已满足）</option>
-                  <option value="否">否（不满足）</option>
+                  <option value="">未填写</option><option value="是">是（已满足）</option><option value="否">否（不满足）</option>
                 </select>
                 <select v-else-if="entry.origin" v-model="manualInputs[entry.key]">
-                  <option value="">未填写</option>
-                  <option value="国产">国产</option>
-                  <option value="进口">进口</option>
+                  <option value="">未填写</option><option value="国产">国产</option><option value="进口">进口</option>
                 </select>
-                <input
-                  v-else
-                  v-model="manualInputs[entry.key]"
-                  :placeholder="entry.category === 'price'
-                    ? '填单价，例如 280000（元）'
-                    : entry.category === 'service'
-                      ? '填具体承诺，如 3 年；填「否」表示不满足'
-                      : '填具体取值（如 3 年 / IPX7）'"
-                />
+                <input v-else v-model="manualInputs[entry.key]" :placeholder="entry.category === 'price' ? '填单价，例如 280000（元）' : entry.category === 'service' ? '填具体承诺，如 3 年；填「否」表示不满足' : '填具体取值（如 3 年 / IPX7）'" />
               </label>
               <small v-if="entry.reason">{{ entry.reason }}</small>
             </div>
@@ -899,21 +885,11 @@ async function submitReview() {
 
           <section class="review-section">
             <h4>复核记录</h4>
-            <label class="field">
-              <span>复核人</span>
-              <input v-model="reviewForm.reviewer" placeholder="姓名或工号" maxlength="120" />
-            </label>
-            <label class="field">
-              <span>复核说明（写清判断依据，会进入审计记录）</span>
-              <textarea v-model="reviewForm.reason" rows="4" maxlength="4000"
-                        placeholder="例如：已补传迈瑞 TE9 说明书第 12 页，图像存储与导出功能见 3.4 节。"></textarea>
-            </label>
+            <label class="field mb-12"><span>复核人</span><input v-model="reviewForm.reviewer" placeholder="姓名或工号" maxlength="120" /></label>
+            <label class="field"><span>复核说明（写清判断依据，会进入审计记录）</span><textarea v-model="reviewForm.reason" rows="3" maxlength="4000" placeholder="例如：已补传迈瑞 TE9 说明书第 12 页，图像存储与导出功能见 3.4 节。"></textarea></label>
             <div v-if="reviewHistory.length" class="review-history">
               <p>已提交 {{ reviewHistory.length }} 次复核：</p>
-              <div v-for="entry in reviewHistory" :key="entry.id">
-                <span>{{ entry.reviewer }}</span>
-                <small>{{ new Date(entry.created_at).toLocaleString('zh-CN') }}</small>
-              </div>
+              <div v-for="entry in reviewHistory" :key="entry.id"><span>{{ entry.reviewer }}</span><small>{{ new Date(entry.created_at).toLocaleString('zh-CN') }}</small></div>
             </div>
           </section>
 
@@ -924,442 +900,212 @@ async function submitReview() {
         <footer class="review-drawer-foot">
           <button class="button secondary" :disabled="reviewBusy" @click="closeReviewPanel">取消</button>
           <button class="button primary" :disabled="reviewBusy" @click="submitReview">
-            <LoaderCircle v-if="reviewBusy" :size="14" class="spin" />
-            {{ reviewBusy ? '提交中…' : '提交复核并重跑' }}
+            <LoaderCircle v-if="reviewBusy" :size="14" class="spin" />{{ reviewBusy ? '提交中…' : '提交复核并重跑' }}
           </button>
         </footer>
       </aside>
     </div>
   </div>
+
+  <!-- 防白屏兜底 -->
+  <EmptyState v-else title="项目不存在或加载失败" description="该项目可能只保存在另一浏览器中，或本地记录已被清除。请返回项目列表重新进入。">
+    <button class="button primary small" @click="router.push('/projects')">返回项目列表</button>
+  </EmptyState>
 </template>
 
 <style scoped>
-/* Apple 简洁风格：低对比度、柔和圆角、克制阴影、大量留白，去掉多余装饰 */
-.container {
-  padding: 20px 24px;
-  max-width: 1400px;
-  margin: 0 auto;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, sans-serif;
-  color: #1d1d1f;
-  background-color: #f5f5f7;
-}
+/* ==============================================
+   企业级 SaaS 风格布局 (Scoped 局部样式)
+   ============================================== */
+.workspace-layout { display: grid; grid-template-columns: 1fr 340px; gap: 24px; align-items: start; margin-top: 24px; }
+.workspace-aside .sticky-panel { position: sticky; top: 88px; }
+.workspace-primary { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 
-.panel {
-  background: rgba(255,255,255,0.74);
-  backdrop-filter: blur(16px);
-  border-radius: 18px;
-  padding: 18px;
-  margin: 14px 0;
-  box-shadow: 0 2px 10px rgba(0,0,0,0.03);
-  border: 1px solid rgba(255,255,255,0.85);
-}
-.panel-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap:12px;
-  margin-bottom:16px;
-}
-.section-number {
-  display:inline-flex;
-  width:26px;
-  height:26px;
-  border-radius:999px;
-  background:#007aff;
-  color:#fff;
-  align-items:center;
-  justify-content:center;
-  margin-right:8px;
-  font-size:13px;
-}
-.panel-heading h3 {
-  margin:0;
-  font-size:16px;
-  font-weight:600;
-}
-.panel-heading p {
-  margin:3px 0 0;
-  color:#86868b;
-  font-size:12px;
-}
-
+/* 顶部提示条 */
 .notice-bar {
-  background: rgba(235,235,240,0.7);
-  border-radius:12px;
-  padding:12px 14px;
-  margin:14px 0;
-  display:flex;
-  gap:8px;
-  align-items:center;
-  font-size:13px;
-  color:#424245;
+  background: #eff6ff; border: 1px solid #bfdbfe; border-radius: var(--radius-buttons, 8px);
+  padding: 12px 16px; display: flex; gap: 12px; font-size: 14px; color: var(--color-corporate-blue, #1e40af); margin-bottom: 24px;
 }
+.notice-bar strong { white-space: nowrap; }
+.notice-bar span { color: var(--text-main, #0f172a); line-height: 1.5; }
 
-.workspace-layout {
-  display:grid;
-  grid-template-columns: 1fr 320px;
-  gap:18px;
-}
-.workspace-primary {}
-.workspace-aside .sticky-panel {
-  position:sticky;
-  top:16px;
-}
+/* 表单区块分隔 */
+.section-divider { height: 1px; background: var(--border-light, #e5e7eb); margin: 24px 0; }
+.mb-12 { margin-bottom: 12px; } .mb-16 { margin-bottom: 16px; } .mt-12 { margin-top: 12px; } .mt-24 { margin-top: 24px; }
+.flex-between { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 
-.research-plan-grid {
-  display:grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap:12px;
+/* 指标行与表单 */
+.indicator-row {
+  display: grid; grid-template-columns: 2fr 1fr 1fr 1fr auto 40px; gap: 12px;
+  align-items: end; background: var(--color-slate-mist, #f8fafc); border: 1px solid var(--border-light, #e5e7eb);
+  padding: 16px; border-radius: var(--radius-cards, 12px); margin-bottom: 12px;
 }
-.research-plan-grid article {
-  padding:12px;
-  background:rgba(246,246,248,0.6);
-  border-radius:12px;
-}
-.research-plan-grid article strong {
-  display:block;
-  font-size:14px;
-  font-weight:500;
-}
-.research-plan-grid article small {
-  color:#86868b;
-  font-size:12px;
-}
+.checkbox-field { display: flex; align-items: center; gap: 8px; height: 40px; font-size: 14px; font-weight: 500; color: var(--text-main, #0f172a); cursor: pointer; }
+.checkbox-field input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--color-corporate-blue, #1e40af); cursor: pointer; }
 
-.uploaded-list > div {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:10px;
-  padding:10px 0;
-  border-bottom: 1px solid #eee;
-}
-.uploaded-list > div:last-child {border-bottom:none;}
-.uploaded-list strong {font-size:14px;}
-.uploaded-list small {color:#86868b;font-size:12px;}
+/* 调研范围卡片 */
+.research-plan-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 24px; }
+.research-plan-grid article { padding: 16px; background: var(--color-slate-mist, #f8fafc); border-radius: var(--radius-buttons, 8px); border: 1px solid var(--border-light, #e5e7eb); }
+.research-plan-grid strong { display: block; font-size: 14px; font-weight: 600; color: var(--text-main, #0f172a); margin-bottom: 6px; }
+.research-plan-grid small { color: var(--color-slate, #64748b); font-size: 13px; line-height: 1.5; }
 
-.inline-empty {
-  margin: 0;
-  color:#86868b;
-  font-size:12px;
-  line-height:1.4;
-}
+/* 上传列表 */
+.uploaded-list > div { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--border-light, #e5e7eb); }
+.uploaded-list strong { display: block; font-size: 14px; color: var(--text-main, #0f172a); }
+.uploaded-list small { color: var(--color-slate, #64748b); font-size: 12px; }
+.upload-button input[type="file"] { display: none; }
 
-.candidate-card {
-  background:rgba(246,246,248,0.6);
-  border-radius:12px;
-  padding:14px;
-  margin-bottom:10px;
-}
-.candidate-card header {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:12px;
-  margin-bottom:12px;
-}
-.form-grid.compact {
-  display:grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap:10px;
-}
-.form-grid.compact .span-2 {grid-column: span 2;}
-.field {
-  display:flex;
-  flex-direction:column;
-  gap:4px;
-  font-size:12px;
-}
-.field span {color:#424245;}
-.field input, .field textarea {
-  border:1px solid #d2d2d7;
-  border-radius:8px;
-  padding:7px 9px;
-  font-size:13px;
-  background:#fff;
-}
-.field textarea {resize:vertical;}
+/* 知识库补充 */
+.knowledge-strip { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 20px; padding: 16px; border-radius: var(--radius-cards, 12px); background: var(--surface-white, #ffffff); border: 1px solid var(--border-light, #e5e7eb); }
+.knowledge-text strong { display: block; font-size: 14px; color: var(--text-main, #0f172a); }
+.knowledge-text small { display: block; color: var(--color-slate, #64748b); font-size: 12px; margin-top: 4px; }
+.text-button { font-size: 14px; color: var(--color-corporate-blue, #1e40af); font-weight: 500; text-decoration: none; cursor: pointer; transition: color 150ms; }
+.text-button:hover { color: var(--color-corporate-blue-hover, #1d4ed8); }
 
-.range-field {
-  display:flex;
-  flex-direction:column;
-  gap:6px;
-  margin-bottom:12px;
-  font-size:13px;
-}
-.range-field input[type="range"] {width:100%;}
-.weight-total {font-size:16px;font-weight:600;}
-.weight-total.invalid {color:#ff3b30;}
+/* 候选产品 */
+.candidate-card { background: var(--color-slate-mist, #f8fafc); border: 1px solid var(--border-light, #e5e7eb); border-radius: var(--radius-cards, 12px); padding: 16px; margin-bottom: 12px; }
+.candidate-card header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; font-weight: 600; color: var(--text-main, #0f172a); }
 
-.button {
-  border-radius:10px;
-  border:none;
-  padding:8px 14px;
-  font-weight:500;
-  font-size:14px;
-  cursor:pointer;
-}
-.button.primary {background:#007aff;color:#fff;}
-.button.secondary {background:#f1f1f3;color:#1d1d1f;}
-.button.ghost {background:transparent;color:#007aff;}
-.button.full {width:100%;}
-.button.small {padding:7px 12px;font-size:13px;}
-.icon-button {
-  border:none;background:transparent;padding:4px;border-radius:8px;cursor:pointer;
-}
-.danger-icon {color:#ff3b30;}
+/* 侧边栏权重 */
+.range-field { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.range-field span { display: flex; justify-content: space-between; font-size: 14px; color: var(--text-main, #0f172a); }
+.range-field input[type="range"] { width: 100%; accent-color: var(--color-corporate-blue, #1e40af); }
+.weight-total { font-size: 24px; font-weight: 700; color: var(--color-corporate-blue, #1e40af); }
+.weight-total.invalid { color: #ef4444; }
 
-.form-error {color:#ff3b30;font-size:12px;margin:6px 0;}
-.run-status {display:flex;align-items:center;gap:6px;margin-top:10px;}
+/* 结果区概览 */
+.result-section { margin-top: 32px; padding-top: 32px; border-top: 1px solid var(--border-light, #e5e7eb); }
+.result-heading { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; }
+.result-heading h2 { font-size: 24px; font-weight: 600; color: var(--text-main, #0f172a); margin: 4px 0 8px; letter-spacing: -0.01em; }
+.result-heading p { color: var(--color-slate, #64748b); font-size: 14px; margin: 0; }
+.eyebrow { font-size: 12px; color: var(--color-slate, #64748b); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
 
-.result-section {margin-top:20px;}
-.result-heading {
-  display:flex;
-  justify-content:space-between;
-  align-items:flex-start;
-  margin-bottom:16px;
-}
-.eyebrow {font-size:11px;color:#86868b;font-weight:500;display:block;}
-.result-heading h3 {margin:2px 0 4px;font-size:17px;font-weight:600;}
-.result-heading p {color:#6e6e73;font-size:12px;margin:0;}
+.research-overview { display: grid; grid-template-columns: repeat(6, 1fr); gap: 16px; margin-bottom: 24px; }
+.research-overview article { background: var(--surface-white, #ffffff); border: 1px solid var(--border-light, #e5e7eb); border-radius: var(--radius-cards, 12px); padding: 16px; display: flex; flex-direction: column; justify-content: center; box-shadow: var(--shadow-sm, 0 1px 2px rgba(15,23,42,0.06)); }
+.research-overview .research-status-card { background: #eff6ff; border-color: #bfdbfe; }
+.research-overview small { display: block; color: var(--color-slate, #64748b); font-size: 13px; margin-bottom: 4px; }
+.research-overview strong { font-size: 24px; font-weight: 700; color: var(--text-main, #0f172a); }
+.research-overview span { font-size: 12px; color: var(--color-slate, #64748b); }
 
-.research-overview {
-  display:grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap:10px;
-  margin-bottom:16px;
-}
-.research-overview article {
-  background:rgba(246,246,248,0.6);
-  border-radius:12px;
-  padding:12px;
-  text-align:center;
-}
-.research-overview small {display:block;color:#86868b;font-size:11px;}
-.research-overview strong {font-size:18px;font-weight:600;}
+.conclusion-box strong { display: block; font-size: 16px; color: var(--text-main, #0f172a); margin-bottom: 8px; }
+.conclusion-box p { font-size: 14px; color: var(--text-main, #0f172a); line-height: 1.65; margin: 0 0 8px; }
+.conclusion-box small { font-size: 13px; color: var(--color-slate, #64748b); display: block; }
+.research-errors { color: #b91c1c; background: #fef2f2; padding: 12px; border-radius: var(--radius-buttons, 8px); font-size: 13px; margin-top: 12px; border: 1px solid #fecaca; }
+.coverage-chip { display: inline-block; padding: 4px 10px; border-radius: 6px; background: #eff6ff; color: var(--color-corporate-blue, #1e40af); font-size: 12px; font-weight: 500; border: 1px solid #bfdbfe; }
 
-.research-conclusion {padding:14px;}
-.research-errors {color:#ff3b30;margin-top:8px;font-size:12px;}
-.knowledge-strip {display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:12px;padding:12px 14px;border-radius:12px;background:rgba(0,113,227,0.06);}
-.knowledge-strip strong {display:block;font-size:13px;color:#1d1d1f;}
-.knowledge-strip small {display:block;color:#6e6e73;font-size:11px;margin-top:2px;max-width:520px;}
-.inline-check {display:flex;align-items:center;gap:6px;font-size:12px;color:#1d1d1f;white-space:nowrap;}
-.coverage-chip {padding:4px 10px;border-radius:999px;background:rgba(0,113,227,0.12);color:#0071e3;font-size:12px;}
+/* 表格 */
+.table-panel { padding: 0; overflow: hidden; }
+.table-panel .panel-heading { padding: 24px 24px 16px; margin-bottom: 0; }
+.table-panel table { width: 100%; border-collapse: collapse; }
+.table-panel th { text-align: left; background: var(--color-slate-mist, #f8fafc); color: var(--color-slate, #64748b); font-size: 13px; font-weight: 500; padding: 12px 24px; border-bottom: 1px solid var(--border-light, #e5e7eb); }
+.table-panel th small { display: block; font-weight: 400; color: #94a3b8; margin-top: 2px; }
+.table-panel td { font-size: 14px; padding: 16px 24px; border-bottom: 1px solid var(--border-light, #e5e7eb); color: var(--text-main, #0f172a); vertical-align: top; }
+.table-panel td strong { font-weight: 600; }
+.table-panel tbody tr:hover { background: var(--color-slate-mist, #f8fafc); }
+.cell-sub { display: block; font-size: 12px; color: var(--color-slate, #64748b); margin-top: 4px; }
+.fact-source { display: block; font-size: 11px; color: #94a3b8; margin-top: 4px; }
+.fact-missing { color: #cbd5e1; font-weight: 700; }
+.score-value { font-size: 16px; color: var(--color-corporate-blue, #1e40af); font-weight: 700; }
 
-.table-panel table {width:100%;border-collapse:collapse;font-size:13px;}
-.table-panel th {text-align:left;padding:10px 8px;color:#6e6e73;font-weight:500;border-bottom:1px solid #e8e8ed;}
-.table-panel td {padding:10px 8px;border-bottom:1px solid #f2f2f7;}
-.rank-number {color:#007aff;font-weight:500;}
-.cell-sub {display:block;color:#86868b;font-size:11px;}
-.evidence-summary {display:block;color:#6e6e73;font-size:11px;margin-top:2px;}
-.source-count {color:#6e6e73;}
-.score-value {color:#007aff;font-size:15px;}
+/* 搜索与来源记录双列 */
+.result-detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin: 24px 0; }
+.query-panel .panel-heading, .source-panel .panel-heading { padding: 24px; }
+.panel-count { font-size: 14px; font-weight: 600; color: var(--color-corporate-blue, #1e40af); background: #eff6ff; padding: 4px 10px; border-radius: var(--radius-badges, 999px); }
 
-.result-detail-grid {
-  display:grid;
-  grid-template-columns: 1fr 1fr;
-  gap:16px;
-  margin:16px 0;
-}
-.query-list > div {
-  display:flex;
-  align-items:center;
-  gap:10px;
-  padding:10px 0;
-  border-bottom:1px solid #eee;
-}
-.query-list > div:last-child {border-bottom:none;}
+.scroll-area { max-height: 320px; overflow-y: auto; padding: 0 24px 24px; scrollbar-width: thin; scrollbar-color: #cbd5e1 transparent; }
+.scroll-area::-webkit-scrollbar { width: 6px; } .scroll-area::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
 
-/* 检索执行记录与来源列表可能上百条，固定高度内部滚动，避免把结果页撑得过长。 */
-.scroll-area {
-  max-height: 320px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-right: 6px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(0,0,0,0.18) transparent;
-}
-.scroll-area::-webkit-scrollbar {width:6px;}
-.scroll-area::-webkit-scrollbar-track {background:transparent;}
-.scroll-area::-webkit-scrollbar-thumb {background:rgba(0,0,0,0.16);border-radius:3px;}
-.scroll-area::-webkit-scrollbar-thumb:hover {background:rgba(0,0,0,0.28);}
-.source-list a {
-  display:block;
-  padding:10px;
-  border-radius:10px;
-  text-decoration:none;
-  color:#1d1d1f;
-  background:rgba(246,246,248,0.4);
-  margin-bottom:8px;
-}
-.source-list a:hover {background:rgba(246,246,248,0.8);}
-.source-list a:last-child {margin-bottom:0;}
-.source-list strong {display:block;font-size:14px;}
-.source-list p {margin:2px 0;color:#424245;font-size:12px;}
-.source-list small {color:#86868b;font-size:11px;word-break:break-all;}
-.source-link {color:#007aff;text-decoration:none;font-size:12px;}
+.query-list > div { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border-light, #e5e7eb); }
+.query-list > div:last-child { border-bottom: none; }
+.query-index { width: 24px; height: 24px; border-radius: 50%; background: var(--color-slate-mist, #f8fafc); display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; color: var(--color-slate, #64748b); flex-shrink: 0; margin-top: 2px; }
+.query-content { flex: 1; } .query-content strong { display: block; font-size: 14px; color: var(--text-main, #0f172a); } .query-content p { margin: 4px 0 0; font-size: 13px; color: var(--color-slate, #64748b); line-height: 1.5; }
+.query-count { font-size: 13px; color: var(--color-slate, #64748b); font-weight: 500; white-space: nowrap; margin-top: 2px; }
 
-.document-evidence-note {
-  color:#6e6e73;
-  font-size:12px;
-  margin:8px 0 16px;
-}
+.source-list a { display: flex; align-items: flex-start; gap: 12px; padding: 12px; border-radius: var(--radius-buttons, 8px); border: 1px solid transparent; transition: all 150ms; text-decoration: none; border-bottom: 1px solid var(--border-light, #e5e7eb); }
+.source-list a:hover { background: var(--color-slate-mist, #f8fafc); border-color: var(--border-light, #e5e7eb); }
+.source-list a:last-child { border-bottom: none; }
+.source-tag { background: #eff6ff; color: var(--color-corporate-blue, #1e40af); font-size: 11px; padding: 2px 6px; border-radius: 4px; white-space: nowrap; }
+.source-content strong { display: block; font-size: 14px; color: var(--text-main, #0f172a); line-height: 1.4; }
+.source-content p { margin: 4px 0; font-size: 12px; color: var(--color-slate, #64748b); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.source-content small { font-size: 11px; color: #94a3b8; }
+.source-url { display: block; margin-top: 6px; word-break: break-all; color: #94a3b8; }
 
-.result-bottom {
-  display:grid;
-  grid-template-columns: 1fr 1fr;
-  gap:16px;
-}
-.finding-row {
-  display:flex;
-  gap:10px;
-  padding:10px 0;
-  border-bottom:1px solid #eee;
-}
-.finding-row:last-child {border-bottom:none;}
-.finding-row strong {font-size:14px;}
-.finding-row p {margin:2px 0;color:#424245;font-size:12px;}
+.document-evidence-note { color: var(--color-slate, #64748b); font-size: 13px; margin: 16px 0; }
 
-.review-mask {
-  position:fixed;
-  inset:0;
-  background:rgba(0,0,0,0.22);
-  display:flex;
-  justify-content:flex-end;
-  z-index:60;
-}
-.review-drawer {
-  width:min(520px,100%);
-  height:100%;
-  background:#fff;
-  display:flex;
-  flex-direction:column;
-  box-shadow:-8px 0 30px rgba(0,0,0,0.12);
-}
-.review-drawer-head {
-  display:flex;
-  justify-content:space-between;
-  align-items:flex-start;
-  gap:12px;
-  padding:20px 22px 14px;
-  border-bottom:1px solid #eee;
-}
-.review-drawer-head h3 {margin:2px 0 4px;font-size:17px;font-weight:600;}
-.review-drawer-head p {margin:0;font-size:12px;color:#6e6e73;line-height:1.5;}
-.review-drawer-body {flex:1;overflow:auto;padding:16px 22px;}
-.review-drawer-foot {
-  display:flex;
-  justify-content:flex-end;
-  gap:10px;
-  padding:14px 22px;
-  border-top:1px solid #eee;
-}
-.review-section {margin-bottom:20px;}
-.review-section h4 {margin:0 0 10px;font-size:13px;font-weight:600;}
-.review-section h4 small {color:#86868b;font-weight:400;margin-left:6px;}
-.review-item {
-  display:flex;
-  gap:8px;
-  padding:8px 0;
-  border-bottom:1px solid #f2f2f7;
-}
-.review-item:last-child {border-bottom:none;}
-.review-item strong {font-size:13px;}
-.review-item p {margin:2px 0 0;font-size:12px;color:#424245;line-height:1.5;}
-.review-option {display:flex;align-items:center;gap:8px;font-size:13px;padding:6px 0;cursor:pointer;}
-.manual-gap {padding:6px 0 10px;border-bottom:1px dashed #ececf1;}
-.manual-gap:last-child {border-bottom:none;}
-.manual-gap small {display:block;margin-top:4px;font-size:11px;color:#86868b;line-height:1.4;}
-.review-upload {display:inline-block;margin-bottom:4px;}
-.review-upload input {display:none;}
-.review-upload span {
-  display:inline-block;
-  padding:8px 14px;
-  border:1px dashed #c7c7cc;
-  border-radius:10px;
-  font-size:12px;
-  color:#007aff;
-  cursor:pointer;
-}
-.review-doc {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:10px;
-  padding:8px 10px;
-  border-radius:10px;
-  background:#f6f6f8;
-  font-size:12px;
-  margin-top:8px;
-}
-.review-history {margin-top:10px;}
-.review-history p {margin:0 0 6px;font-size:12px;color:#6e6e73;}
-.review-history > div {display:flex;justify-content:space-between;font-size:12px;color:#424245;padding:4px 0;}
-.review-history small {color:#86868b;}
-.review-notice {color:#0a7f3f;font-size:12px;margin:6px 0;}
+/* 恢复列表 */
+.restore-list { display: flex; flex-direction: column; gap: 8px; padding: 0 24px 16px; }
+.restore-row { display: grid; grid-template-columns: minmax(0,1fr) auto auto auto auto; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--border-light, #e5e7eb); border-radius: var(--radius-buttons, 8px); background: var(--surface-white, #ffffff); cursor: pointer; text-align: left; font-size: 14px; color: var(--text-main, #0f172a); transition: all 150ms; }
+.restore-row:hover { border-color: var(--color-action-blue, #3b82f6); box-shadow: var(--shadow-sm); }
+.restore-row:disabled { opacity: 0.5; cursor: default; }
+.restore-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.restore-row small { color: var(--color-slate, #64748b); font-size: 13px; white-space: nowrap; }
+.restore-flag { color: #d97706; background: #fef3c7; padding: 2px 8px; border-radius: 6px; }
+.restore-id { font-family: monospace; color: #94a3b8; font-size: 12px; }
+.restore-manual { display: flex; gap: 12px; padding: 0 24px; }
+.restore-manual input { flex: 1; padding: 8px 12px; border: 1px solid #d1d5db; border-radius: var(--radius-inputs, 8px); font-size: 14px; outline: none; }
+.restore-manual input:focus { border-color: var(--color-corporate-blue, #1e40af); box-shadow: var(--focus-ring); }
 
-/* 复核入口与历史任务恢复 */
-.review-entry {border:1px solid rgba(0,122,255,0.18);}
-.review-entry-actions {display:flex;align-items:center;gap:10px;flex-shrink:0;}
-.review-count {font-size:12px;color:#b25000;background:rgba(255,159,10,0.14);padding:4px 10px;border-radius:999px;}
-.restore-panel .panel-heading {margin-bottom:10px;}
-.restore-list {display:flex;flex-direction:column;gap:6px;max-height:320px;overflow:auto;}
-.restore-row {
-  display:grid;
-  grid-template-columns: minmax(0,1fr) auto auto auto auto;
-  align-items:center;
-  gap:10px;
-  padding:10px 12px;
-  border:1px solid rgba(0,0,0,0.06);
-  border-radius:12px;
-  background:rgba(255,255,255,0.72);
-  cursor:pointer;
-  text-align:left;
-  font-size:13px;
-  color:#1d1d1f;
-}
-.restore-row:hover {border-color:rgba(0,122,255,0.35);background:#fff;}
-.restore-row:disabled {opacity:0.5;cursor:default;}
-.restore-title {font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.restore-row small {color:#86868b;font-size:12px;white-space:nowrap;}
-.restore-flag {color:#b25000;background:rgba(255,159,10,0.14);padding:3px 8px;border-radius:999px;}
-.restore-id {font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#86868b;font-size:11px;}
-.restore-manual {display:flex;gap:8px;margin-top:12px;}
-.restore-manual input {
-  flex:1;
-  min-width:0;
-  padding:9px 12px;
-  border:1px solid rgba(0,0,0,0.1);
-  border-radius:10px;
-  font-size:13px;
-  background:rgba(255,255,255,0.9);
-}
-.link-button {background:none;border:none;color:#007aff;font-size:12px;cursor:pointer;padding:0 4px;}
+/* 待复核 */
+.review-entry { border-color: #bfdbfe; }
+.review-entry-actions { display: flex; align-items: center; gap: 12px; }
+.review-count { font-size: 13px; color: #d97706; background: #fef3c7; padding: 4px 10px; border-radius: var(--radius-badges, 999px); font-weight: 500; }
+.finding-list { padding: 0 24px 24px; }
+.finding-row { display: flex; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--border-light, #e5e7eb); }
+.finding-row:last-child { border-bottom: none; }
+.finding-row strong { display: block; font-size: 14px; color: var(--text-main, #0f172a); margin-bottom: 4px; }
+.finding-row p { margin: 0; color: var(--color-slate, #64748b); font-size: 13px; line-height: 1.5; }
 
-/* 动画保留必要加载动画 */
-.spin {
-  animation: spin 1s linear infinite;
-}
-@keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
+/* 复核抽屉 */
+.review-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.5); backdrop-filter: blur(2px); display: flex; justify-content: flex-end; z-index: 100; }
+.review-drawer { width: min(560px, 100%); height: 100%; background: var(--surface-white, #ffffff); display: flex; flex-direction: column; box-shadow: -4px 0 24px rgba(15, 23, 42, 0.1); }
+.review-drawer-head { display: flex; justify-content: space-between; align-items: flex-start; padding: 24px; border-bottom: 1px solid var(--border-light, #e5e7eb); }
+.review-drawer-head h3 { margin: 4px 0 8px; font-size: 20px; font-weight: 600; color: var(--text-main, #0f172a); }
+.review-drawer-head p { margin: 0; font-size: 13px; color: var(--color-slate, #64748b); line-height: 1.5; }
+.review-drawer-body { flex: 1; overflow-y: auto; padding: 24px; background: var(--color-slate-mist, #f8fafc); }
+.review-drawer-foot { display: flex; justify-content: flex-end; gap: 12px; padding: 16px 24px; border-top: 1px solid var(--border-light, #e5e7eb); background: var(--surface-white, #ffffff); }
 
-/* 响应式 */
-@media (max-width:1100px) {
-  .workspace-layout {grid-template-columns:1fr;}
-  .research-plan-grid {grid-template-columns:1fr;}
-  .research-overview {grid-template-columns: repeat(2,1fr);}
-  .result-detail-grid, .result-bottom {grid-template-columns:1fr;}
-  /* 单列堆叠后两块并排变成上下排列，高度收紧一点。 */
-  .scroll-area {max-height: 280px;}
+.review-section { margin-bottom: 24px; background: var(--surface-white, #ffffff); padding: 20px; border-radius: var(--radius-cards, 12px); border: 1px solid var(--border-light, #e5e7eb); box-shadow: var(--shadow-sm); }
+.review-section h4 { margin: 0 0 16px; font-size: 15px; font-weight: 600; color: var(--text-main, #0f172a); }
+.review-section h4 small { color: var(--color-slate, #64748b); font-weight: 400; margin-left: 8px; }
+.review-item { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border-light, #e5e7eb); }
+.review-item:last-child { border-bottom: none; }
+.review-item strong { display: block; font-size: 14px; color: var(--text-main, #0f172a); margin-bottom: 4px; }
+.review-item p { margin: 0; font-size: 13px; color: var(--color-slate, #64748b); line-height: 1.5; }
+
+.review-option { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text-main, #0f172a); padding: 8px 0; cursor: pointer; }
+.review-option input[type="radio"] { accent-color: var(--color-corporate-blue, #1e40af); width: 16px; height: 16px; }
+
+.manual-gap { padding: 12px 0; border-bottom: 1px dashed var(--border-light, #e5e7eb); }
+.manual-gap:last-child { border-bottom: none; }
+.manual-gap small { display: block; margin-top: 6px; font-size: 12px; color: var(--color-slate, #64748b); }
+
+.review-upload { display: inline-flex; cursor: pointer; margin-bottom: 12px; }
+.review-upload input[type="file"] { display: none; }
+.review-doc { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: var(--color-slate-mist, #f8fafc); border: 1px solid var(--border-light, #e5e7eb); border-radius: var(--radius-buttons, 8px); font-size: 13px; margin-bottom: 8px; }
+
+.review-history p { margin: 0 0 8px; font-size: 13px; color: var(--color-slate, #64748b); }
+.review-history > div { display: flex; justify-content: space-between; font-size: 13px; color: var(--text-main, #0f172a); padding: 6px 0; border-bottom: 1px solid var(--border-light, #e5e7eb); }
+.review-history > div:last-child { border-bottom: none; }
+.review-notice { color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 12px; border-radius: var(--radius-buttons, 8px); font-size: 13px; }
+
+/* 加载动画 */
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+/* 响应式调整 */
+@media (max-width: 1100px) {
+  .workspace-layout { grid-template-columns: 1fr; }
+  .workspace-aside .sticky-panel { position: static; }
+  .research-overview { grid-template-columns: repeat(3, 1fr); }
+  .result-detail-grid { grid-template-columns: 1fr; }
 }
-@media (max-width:640px) {
-  .container {padding:16px;}
-  .research-overview {grid-template-columns:1fr;}
-  .scroll-area {max-height: 240px;}
-  .form-grid.compact {grid-template-columns:1fr;}
-  .form-grid.compact .span-2 {grid-column:span 1;}
-  .restore-row {grid-template-columns:1fr;}
+@media (max-width: 768px) {
+  .research-overview { grid-template-columns: repeat(2, 1fr); }
+  .form-grid { grid-template-columns: 1fr; }
+  .form-grid .span-2 { grid-column: span 1; }
+  .indicator-row { grid-template-columns: 1fr; }
+  .research-plan-grid { grid-template-columns: 1fr; }
+  .knowledge-strip { flex-direction: column; align-items: flex-start; }
+  .restore-row { grid-template-columns: 1fr; gap: 8px; }
 }
 </style>
