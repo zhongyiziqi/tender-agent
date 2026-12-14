@@ -368,3 +368,71 @@ a { text-decoration: none; color: inherit; }
   outline: none;
   box-shadow: 0 0 0 2px var(--color-corporate-blue), 0 0 0 4px #ffffff;
 }
+
+/* ==============================================
+   PR #1 合入补丁：重写样式表时被删除、模板仍在使用的类
+   取值来自 f2da3a5，颜色与圆角已映射到本版设计 token
+   ============================================== */
+
+/* 空状态提示（市场调研、知识库、项目详情多处） */
+.inline-empty { font-size: 13px; line-height: 1.6; color: var(--color-slate); background: var(--color-slate-mist); border: 1px solid var(--border-light); border-radius: var(--radius-cards); padding: 12px 14px; margin: 0; }
+
+/* 人工候选产品列表 */
+.candidate-list { display: flex; flex-direction: column; gap: 16px; }
+
+/* 运行状态行（状态徽章 + 说明文字） */
+.run-status { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; }
+.run-status small { font-size: 12px; color: var(--color-slate); }
+
+/* 需求标签（项目详情「关键指标」） */
+.tag-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.requirement-tag { font-size: 12px; background: var(--color-slate-mist); color: var(--text-main); border: 1px solid var(--border-light); border-radius: var(--radius-badges); padding: 4px 10px; }
+.requirement-tag b { color: var(--text-main); margin-left: 4px; font-weight: 600; }
+
+/* 参数逐项对比矩阵：表头第二行说明 + 单元格原文来源 */
+.parameter-matrix th small { display: block; font-size: 11px; font-weight: 400; color: var(--color-slate); margin-top: 3px; text-transform: none; letter-spacing: 0; }
+.parameter-matrix td { vertical-align: top; max-width: 260px; }
+.parameter-matrix td > strong { font-size: 13px; font-weight: 500; color: var(--text-main); }
+
+/* 行内链接按钮（复核项加载失败后的「重试」） */
+.link-button { border: 0; background: none; padding: 0; margin-left: 6px; font: inherit; color: var(--color-action-blue); cursor: pointer; text-decoration: underline; }
+.link-button:hover { color: var(--color-corporate-blue-hover); }
+
+/* ==============================================
+   PR #1 合入补丁（续）：未改动页面仍在依赖的类
+   TenderGenerationView / ProjectsView / ArtifactDownloads / DocumentsView
+   ============================================== */
+.stage-pill { display: inline-block; padding: 6px 10px; border-radius: var(--radius-badges); background: var(--color-slate-mist); border: 1px solid var(--border-light); color: var(--text-main); font-size: 11px; font-weight: 500; }
+.artifact-list { display: flex; flex-direction: column; gap: 8px; }
+.risk-overview > .artifact-list { background: var(--surface-white); border: 1px solid var(--border-light); border-radius: var(--radius-cards); padding: 14px; }
+
+.prerequisite { display: flex; align-items: center; gap: 18px; padding: 28px; }
+.prerequisite > div:nth-child(2) { flex: 1; }
+.prerequisite h3 { font-size: 16px; margin: 0; font-weight: 700; }
+.prerequisite p { font-size: 12px; color: var(--color-slate); margin: 4px 0 0; }
+.prerequisite-icon { width: 52px; height: 52px; border-radius: var(--radius-cards); background: var(--color-slate-mist); border: 1px solid var(--border-light); color: var(--text-main); display: grid; place-items: center; }
+
+.center-status { padding: 28px; display: flex; justify-content: center; align-items: center; gap: 10px; color: var(--color-slate); font-size: 12px; }
+
+.editor-shell { display: grid; grid-template-columns: 190px minmax(500px, 1fr) 260px; border: 1px solid var(--border-light); border-radius: var(--radius-cards); background: var(--surface-white); overflow: hidden; min-height: 700px; }
+.document-outline, .evidence-panel { background: var(--surface-white); padding: 20px; }
+.document-outline { border-right: 1px solid var(--border-light); }
+.document-outline button { width: 100%; border: 0; background: transparent; text-align: left; border-radius: var(--radius-buttons); padding: 10px 8px; font-size: 12px; color: var(--color-slate); display: flex; gap: 8px; transition: background var(--transition-fast); }
+.document-outline button:hover { background: var(--color-slate-mist); color: var(--text-main); }
+.document-outline button span { font-size: 10px; color: var(--color-slate); }
+
+.document-section { display: grid; grid-template-columns: 30px 1fr; gap: 14px; margin: 28px 0; }
+.document-section h3 { font-size: 16px; margin: 2px 0 14px; font-weight: 700; letter-spacing: -0.01em; }
+.document-section > div:last-child > p { font-size: 13px; line-height: 1.8; color: var(--color-slate); }
+.doc-section-number { width: 26px; height: 26px; border-radius: 50%; background: var(--color-slate-mist); border: 1px solid var(--border-light); color: var(--text-main); display: grid; place-items: center; font-size: 11px; font-weight: 600; }
+
+.doc-field { margin: 14px 0; }
+.doc-field strong { font-size: 12px; color: var(--text-main); font-weight: 600; }
+.doc-field p, .doc-field li { font-size: 12px; line-height: 1.8; color: var(--color-slate); white-space: pre-wrap; }
+
+.evidence-panel { border-left: 1px solid var(--border-light); }
+.common-param-list > div { display: flex; justify-content: space-between; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--border-light); font-size: 11px; }
+.common-param-list span { color: var(--color-slate); }
+
+.form-grid.compact { gap: 14px; }
+.form-error.standalone { margin: 12px 0; }
