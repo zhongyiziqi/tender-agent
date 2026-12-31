@@ -3,7 +3,11 @@ from __future__ import annotations
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.agents.market_researcher import MarketResearcher
 from app.agents.workflows import WorkflowRunner
@@ -56,7 +60,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application = FastAPI(title=app_settings.app_name, version="0.1.0", lifespan=lifespan)
     application.include_router(router)
+    _mount_frontend(application)
     return application
+
+
+def _mount_frontend(application: FastAPI) -> None:
+    """Serve the built Vue SPA from the same process so one port covers the site.
+
+    Without ``frontend/frontend/dist`` the app stays API-only, and unknown
+    ``/api`` paths keep returning 404 instead of falling back to index.html.
+    """
+    dist_dir = Path(__file__).resolve().parents[1] / "frontend" / "frontend" / "dist"
+    index_file = dist_dir / "index.html"
+    if not index_file.is_file():
+        return
+    if (dist_dir / "assets").is_dir():
+        application.mount("/assets", StaticFiles(directory=dist_dir / "assets"), name="assets")
+
+    @application.get("/{full_path:path}", include_in_schema=False)
+    def spa_fallback(full_path: str):
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404)
+        candidate = (dist_dir / full_path).resolve()
+        if full_path and candidate.is_file() and candidate.is_relative_to(dist_dir.resolve()):
+            return FileResponse(candidate)
+        return FileResponse(index_file)
 
 
 app = create_app()
